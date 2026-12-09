@@ -29,6 +29,9 @@ public class LissaEvaluationConfigFactory {
 
     private static final Logger logger = LoggerFactory.getLogger(LissaEvaluationConfigFactory.class);
 
+    private static final String BIFROST_EMBEDDING_MODEL = "ollama/qwen3-embedding:8b";
+    private static final String BIFROST_CLASSIFIER_MODEL = "ollama/qwen3.8:27b";
+
     private final ObjectMapper mapper = new ObjectMapper();
 
     /**
@@ -39,11 +42,12 @@ public class LissaEvaluationConfigFactory {
      * {@code target_artifact_provider} are always derived from the request and can never be
      * overridden via {@code additionalConfigJson}, even if present there.
      *
+     * @param preset               the module defaults to start from
      * @param additionalConfigJson optional partial EvaluationConfiguration JSON (same schema as
      *                             LiSSA's own config files) to override module defaults; may be null/blank
      */
     public EvaluationConfiguration build(List<File> sourceFiles, ArtifactType sourceType, List<File> targetFiles, ArtifactType targetType, Path workingDir,
-            @Nullable String additionalConfigJson) {
+            LissaConfigurationPreset preset, @Nullable String additionalConfigJson) {
         Path sourceDir = copyIntoDirectory(sourceFiles, workingDir.resolve("source"));
         Path targetDir = copyIntoDirectory(targetFiles, workingDir.resolve("target"));
 
@@ -54,7 +58,7 @@ public class LissaEvaluationConfigFactory {
 
         GoldStandardConfiguration goldStandard = new GoldStandardConfiguration(createEmptyGoldStandard(workingDir).toString(), false, false);
 
-        EvaluationConfiguration config = buildDefaults();
+        EvaluationConfiguration config = buildDefaults(preset);
 
         if (additionalConfigJson != null) {
             config = applyOverrides(config, additionalConfigJson);
@@ -67,16 +71,22 @@ public class LissaEvaluationConfigFactory {
                 .withTargetArtifactProvider(targetProvider);
     }
 
-    private EvaluationConfiguration buildDefaults() {
+    private EvaluationConfiguration buildDefaults(LissaConfigurationPreset preset) {
         ModuleConfiguration sourcePreprocessor = new ModuleConfiguration("artifact", new HashMap<>());
         ModuleConfiguration targetPreprocessor = new ModuleConfiguration("artifact", new HashMap<>());
 
-        ModuleConfiguration embeddingCreator = new ModuleConfiguration("mock", new HashMap<>());
+        ModuleConfiguration embeddingCreator = switch (preset) {
+        case MOCK -> new ModuleConfiguration("mock", new HashMap<>());
+        case BIFROST -> new ModuleConfiguration("bifrost", new HashMap<>(Map.of("model", BIFROST_EMBEDDING_MODEL)));
+        };
 
         ModuleConfiguration sourceStore = new ModuleConfiguration("custom", new HashMap<>());
         ModuleConfiguration targetStore = new ModuleConfiguration("cosine_similarity", new HashMap<>());
 
-        ModuleConfiguration classifier = new ModuleConfiguration("mock", new HashMap<>());
+        ModuleConfiguration classifier = switch (preset) {
+        case MOCK -> new ModuleConfiguration("mock", new HashMap<>());
+        case BIFROST -> new ModuleConfiguration("reasoning_bifrost", new HashMap<>(Map.of("model", BIFROST_CLASSIFIER_MODEL)));
+        };
 
         ModuleConfiguration resultAggregator = new ModuleConfiguration("any_connection", new HashMap<>());
         ModuleConfiguration tracelinkIdPostprocessor = new ModuleConfiguration("identity", new HashMap<>());

@@ -45,7 +45,15 @@ public class LissaEnvironmentResolver {
      *                                  variable that is not allowed
      */
     public EnvironmentProvider resolve(@Nullable String requestedJson) {
-        Map<String, String> requested = parse(requestedJson);
+        return resolveVariables(parse(requestedJson));
+    }
+
+    /**
+     * @param requested variable names mapped to values
+     * @return the environment to run LiSSA with
+     * @throws IllegalArgumentException if {@code requested} sets a variable that is not allowed
+     */
+    public EnvironmentProvider resolveVariables(Map<String, String> requested) {
         requireOnlyAllowedKeys(requested);
 
         Map<String, String> environment = new HashMap<>(DEFAULTS);

@@ -25,6 +25,7 @@ import edu.kit.kastel.mcse.ardoco.tlr.rest.api.api_response.ArDoCoApiResult;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.api_response.LissaTraceLink;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.api_response.TraceLinkType;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.exception.ArdocoException;
+import edu.kit.kastel.mcse.ardoco.tlr.rest.api.lissa.LissaConfigurationPreset;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.lissa.LissaEvaluationConfigFactory;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.repository.CurrentlyRunningRequestsRepository;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.repository.DatabaseAccessor;
@@ -63,13 +64,13 @@ public class LissaService extends AbstractService {
      * @param environment the environment to run LiSSA with
      */
     public Optional<ArDoCoApiResult> runPipeline(List<File> sourceFiles, ArtifactType sourceType, List<File> targetFiles, ArtifactType targetType,
-            Path uploadDir, String id, @Nullable String additionalConfigsJson, EnvironmentProvider environment) {
+            Path uploadDir, String id, LissaConfigurationPreset preset, @Nullable String additionalConfigsJson, EnvironmentProvider environment) {
         boolean started = false;
         try {
             if (!resultIsInDatabase(id) && !resultIsOnItsWay(id)) {
                 logger.info("Start new TLR of type {} for {}", TraceLinkType.LISSA, id);
                 CompletableFuture<ArDoCoApiResult> future = CompletableFuture.supplyAsync(() -> runPipelineAsync(sourceFiles, sourceType, targetFiles,
-                        targetType, uploadDir, id, additionalConfigsJson, environment));
+                        targetType, uploadDir, id, preset, additionalConfigsJson, environment));
                 started = true;
                 currentlyRunningRequestsRepository.addRequest(id, future);
             } else if (resultIsInDatabase(id)) {
@@ -84,12 +85,12 @@ public class LissaService extends AbstractService {
     }
 
     private ArDoCoApiResult runPipelineAsync(List<File> sourceFiles, ArtifactType sourceType, List<File> targetFiles, ArtifactType targetType, Path uploadDir,
-            String id, @Nullable String additionalConfigsJson, EnvironmentProvider environment) {
+            String id, LissaConfigurationPreset preset, @Nullable String additionalConfigsJson, EnvironmentProvider environment) {
         ArDoCoApiResult traceLinkJson;
         Path workingDir = null;
         try {
             workingDir = Files.createTempDirectory("lissa-" + id);
-            EvaluationConfiguration config = configFactory.build(sourceFiles, sourceType, targetFiles, targetType, workingDir, additionalConfigsJson);
+            EvaluationConfiguration config = configFactory.build(sourceFiles, sourceType, targetFiles, targetType, workingDir, preset, additionalConfigsJson);
             logger.info("Using the following config: {}", config);
 
             Set<TraceLink> traceLinks;

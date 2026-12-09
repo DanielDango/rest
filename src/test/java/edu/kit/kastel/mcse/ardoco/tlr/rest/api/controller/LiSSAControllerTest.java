@@ -33,27 +33,6 @@ public class LiSSAControllerTest extends AbstractTLRControllerTest {
     private static final String CONFIG = """
 
             {
-              "cache_dir": "./cache/dronology",
-
-              "gold_standard_configuration": {
-                "path": "./datasets/req2req/dronology/answer.csv",
-                "hasHeader": "true"
-              },
-
-              "source_artifact_provider" : {
-                "name" : "text",
-                "args" : {
-                  "artifact_type" : "requirement",
-                  "path" : "./datasets/req2req/dronology/high"
-                }
-              },
-              "target_artifact_provider" : {
-                "name" : "text",
-                "args" : {
-                  "artifact_type" : "requirement",
-                  "path" : "./datasets/req2req/dronology/low"
-                }
-              },
               "source_preprocessor" : {
                 "name" : "artifact",
                 "args" : {}

@@ -7,45 +7,50 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import edu.kit.kastel.mcse.ardoco.llm.util.Bifrost;
 import edu.kit.kastel.mcse.ardoco.llm.util.EnvironmentProvider;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.api_response.ArDoCoApiResult;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.api_response.ArdocoResultResponse;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.api_response.TraceLinkType;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.converter.FileConverter;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.exception.FileConversionException;
+import edu.kit.kastel.mcse.ardoco.tlr.rest.api.lissa.LissaConfigurationPreset;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.lissa.LissaEnvironmentResolver;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.messages.ResultMessages;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.service.LissaService;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.service.ResultService;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.util.HashGenerator;
-import edu.kit.kastel.sdq.lissa.ratlr.knowledge.Artifact.ArtifactType;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 
 @Tag(name = "LiSSA TraceLinkRecovery")
 @RequestMapping("/api/lissa")
 @RestController
 public class LissaController {
 
+    // Form field names; all but the credentials must match the component names of LissaPipelineRequest.
     public static final String PROJECT_NAME_PARAMETER = "projectName";
     public static final String SOURCE_ARTIFACTS_PARAMETER = "inputSourceArtifacts";
     public static final String SOURCE_ARTIFACT_TYPE_PARAMETER = "sourceArtifactType";
@@ -53,6 +58,10 @@ public class LissaController {
     public static final String TARGET_ARTIFACT_TYPE_PARAMETER = "targetArtifactType";
     public static final String ADDITIONAL_CONFIGURATION_PARAMETER = "configuration";
     public static final String API_KEYS_PARAMETER = "apiKeys";
+    public static final String BIFROST_API_KEY_PARAMETER = "bifrostApiKey";
+
+    private static final String API_KEYS_DESCRIPTION = "JSON object with the caller's own API keys, mapping environment variable names to values (e.g. {\"OPENAI_API_KEY\": \"sk-...\"}). Endpoints are fixed by the server.";
+    private static final String BIFROST_API_KEY_DESCRIPTION = "Your Bifrost API key";
 
     private static final Logger logger = LoggerFactory.getLogger(LissaController.class);
 
@@ -69,55 +78,46 @@ public class LissaController {
 
     @Operation(summary = "Starts the LiSSA processing pipeline", description = "Starts the LiSSA trace link recovery pipeline for the given source and target artifacts. Multiple files may be uploaded per side; each side's artifact type must be specified explicitly.")
     @PostMapping(value = "/start", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<ArdocoResultResponse> runPipeline(
-            @Parameter(description = "The name of the project", required = true) @RequestParam(PROJECT_NAME_PARAMETER) String projectName,
-
-            @Parameter(description = "One or more source artifact files (e.g. requirements/documentation)", required = true, array = @ArraySchema(schema = @Schema(type = "string", format = "binary"))) @RequestPart(SOURCE_ARTIFACTS_PARAMETER) MultipartFile[] inputSourceArtifacts,
-
-            @Parameter(description = "The artifact type of the source files", required = true) @RequestParam(SOURCE_ARTIFACT_TYPE_PARAMETER) ArtifactType sourceArtifactType,
-
-            @Parameter(description = "One or more target artifact files (e.g. source code)", required = true, array = @ArraySchema(schema = @Schema(type = "string", format = "binary"))) @RequestPart(TARGET_ARTIFACTS_PARAMETER) MultipartFile[] inputTargetArtifacts,
-
-            @Parameter(description = "The artifact type of the target files", required = true) @RequestParam(TARGET_ARTIFACT_TYPE_PARAMETER) ArtifactType targetArtifactType,
-
-            @Parameter(description = "JSON string containing additional LiSSA configuration. If not provided, the default is used.", required = false, schema = @Schema(type = "object")) @RequestPart(name = ADDITIONAL_CONFIGURATION_PARAMETER, required = false) String additionalConfigsJson,
-
-            @Parameter(description = "JSON object with the caller's own API keys, mapping environment variable names to values (e.g. {\"OPENAI_API_KEY\": \"sk-...\"}).", required = false, schema = @Schema(type = "object")) @RequestPart(name = API_KEYS_PARAMETER, required = false) String apiKeys) {
-        logger.info("Received request to start LiSSA processing pipeline for project: {}", projectName);
-
-        PipelineStart start = startPipeline(projectName, inputSourceArtifacts, sourceArtifactType, inputTargetArtifacts, targetArtifactType,
-                additionalConfigsJson, apiKeys);
-        String id = start.id();
-        Optional<ArDoCoApiResult> result = start.result();
-
-        return buildResponse(id, result, ResultMessages.RESULT_IS_BEING_PROCESSED, HttpStatus.OK);
+    public ResponseEntity<ArdocoResultResponse> runPipeline(@Valid @ParameterObject @ModelAttribute LissaPipelineRequest request,
+            @Parameter(description = API_KEYS_DESCRIPTION, schema = @Schema(types = "object")) @RequestPart(name = API_KEYS_PARAMETER, required = false) @Nullable String apiKeys) {
+        return respondImmediately(startPipeline(request, LissaConfigurationPreset.MOCK, environmentResolver.resolve(apiKeys)));
     }
 
     @Operation(summary = "Starts the LiSSA processing pipeline and waits until the result is obtained")
     @PostMapping(value = "/start-and-wait", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<ArdocoResultResponse> runPipelineAndWaitForResult(
-            @Parameter(description = "The name of the project", required = true) @RequestParam(PROJECT_NAME_PARAMETER) String projectName,
+    public ResponseEntity<ArdocoResultResponse> runPipelineAndWaitForResult(@Valid @ParameterObject @ModelAttribute LissaPipelineRequest request,
+            @Parameter(description = API_KEYS_DESCRIPTION, schema = @Schema(types = "object")) @RequestPart(name = API_KEYS_PARAMETER, required = false) @Nullable String apiKeys) {
+        return respondWhenDone(startPipeline(request, LissaConfigurationPreset.MOCK, environmentResolver.resolve(apiKeys)));
+    }
 
-            @Parameter(description = "One or more source artifact files (e.g. requirements/documentation)", required = true, array = @ArraySchema(schema = @Schema(type = "string", format = "binary"))) @RequestPart(SOURCE_ARTIFACTS_PARAMETER) MultipartFile[] inputSourceArtifacts,
+    @Operation(summary = "Starts the LiSSA processing pipeline using Bifrost", description = "Like /start, but embeddings and the reasoning classifier default to models served by Bifrost.")
+    @PostMapping(value = "/bifrost/start", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ArdocoResultResponse> runBifrostPipeline(@Valid @ParameterObject @ModelAttribute LissaPipelineRequest request,
+            @Parameter(description = BIFROST_API_KEY_DESCRIPTION) @RequestPart(BIFROST_API_KEY_PARAMETER) @NotBlank String bifrostApiKey) {
+        return respondImmediately(startPipeline(request, LissaConfigurationPreset.BIFROST, bifrostEnvironment(bifrostApiKey)));
+    }
 
-            @Parameter(description = "The artifact type of the source files", required = true) @RequestParam(SOURCE_ARTIFACT_TYPE_PARAMETER) ArtifactType sourceArtifactType,
+    @Operation(summary = "Starts the LiSSA processing pipeline using Bifrost and waits until the result is obtained")
+    @PostMapping(value = "/bifrost/start-and-wait", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ArdocoResultResponse> runBifrostPipelineAndWaitForResult(@Valid @ParameterObject @ModelAttribute LissaPipelineRequest request,
+            @Parameter(description = BIFROST_API_KEY_DESCRIPTION) @RequestPart(BIFROST_API_KEY_PARAMETER) @NotBlank String bifrostApiKey) {
+        return respondWhenDone(startPipeline(request, LissaConfigurationPreset.BIFROST, bifrostEnvironment(bifrostApiKey)));
+    }
 
-            @Parameter(description = "One or more target artifact files (e.g. source code)", required = true, array = @ArraySchema(schema = @Schema(type = "string", format = "binary"))) @RequestPart(TARGET_ARTIFACTS_PARAMETER) MultipartFile[] inputTargetArtifacts,
+    private EnvironmentProvider bifrostEnvironment(String bifrostApiKey) {
+        return environmentResolver.resolveVariables(Map.of(Bifrost.API_KEY_VARIABLE, bifrostApiKey));
+    }
 
-            @Parameter(description = "The artifact type of the target files", required = true) @RequestParam(TARGET_ARTIFACT_TYPE_PARAMETER) ArtifactType targetArtifactType,
+    private ResponseEntity<ArdocoResultResponse> respondImmediately(PipelineStart start) {
+        return buildResponse(start.id(), start.result(), ResultMessages.RESULT_IS_BEING_PROCESSED, HttpStatus.OK);
+    }
 
-            @Parameter(description = "JSON string containing additional LiSSA configuration. If not provided, the default is used.", required = false, schema = @Schema(type = "object")) @RequestPart(name = ADDITIONAL_CONFIGURATION_PARAMETER, required = false) String additionalConfigsJson,
-
-            @Parameter(description = "JSON object with the caller's own API keys, mapping environment variable names to values (e.g. {\"OPENAI_API_KEY\": \"sk-...\"}).", required = false, schema = @Schema(type = "object")) @RequestPart(name = API_KEYS_PARAMETER, required = false) String apiKeys) {
-        PipelineStart start = startPipeline(projectName, inputSourceArtifacts, sourceArtifactType, inputTargetArtifacts, targetArtifactType,
-                additionalConfigsJson, apiKeys);
-        String id = start.id();
+    private ResponseEntity<ArdocoResultResponse> respondWhenDone(PipelineStart start) {
         Optional<ArDoCoApiResult> result = start.result();
-
         if (result.isEmpty()) {
-            result = resultService.waitForResult(id);
+            result = resultService.waitForResult(start.id());
         }
-        return buildResponse(id, result, ResultMessages.REQUEST_TIMED_OUT_START_AND_WAIT, HttpStatus.ACCEPTED);
+        return buildResponse(start.id(), result, ResultMessages.REQUEST_TIMED_OUT_START_AND_WAIT, HttpStatus.ACCEPTED);
     }
 
     private ResponseEntity<ArdocoResultResponse> buildResponse(String id, Optional<ArDoCoApiResult> result, String pendingMessage, HttpStatus pendingStatus) {
@@ -137,9 +137,8 @@ public class LissaController {
      * Stores the uploads in a fresh directory owned by this request (so concurrent requests with equally named files
      * cannot interfere) and hands it to the service, which deletes it once it is no longer needed.
      */
-    private PipelineStart startPipeline(String projectName, MultipartFile[] inputSourceArtifacts, ArtifactType sourceArtifactType,
-            MultipartFile[] inputTargetArtifacts, ArtifactType targetArtifactType, @Nullable String additionalConfigsJson, @Nullable String apiKeys) {
-        EnvironmentProvider environment = environmentResolver.resolve(apiKeys);
+    private PipelineStart startPipeline(LissaPipelineRequest request, LissaConfigurationPreset preset, EnvironmentProvider environment) {
+        logger.info("Received request to start LiSSA processing pipeline ({}) for project: {}", preset, request.projectName());
 
         Path uploadDir;
         try {
@@ -151,8 +150,8 @@ public class LissaController {
         List<File> sourceFiles;
         List<File> targetFiles;
         try {
-            sourceFiles = convertToFiles(inputSourceArtifacts, uploadDir.resolve("source"));
-            targetFiles = convertToFiles(inputTargetArtifacts, uploadDir.resolve("target"));
+            sourceFiles = convertToFiles(request.inputSourceArtifacts(), uploadDir.resolve("source"));
+            targetFiles = convertToFiles(request.inputTargetArtifacts(), uploadDir.resolve("target"));
         } catch (RuntimeException e) {
             LissaService.deleteQuietly(uploadDir);
             throw e;
@@ -160,9 +159,9 @@ public class LissaController {
         List<File> inputFiles = new ArrayList<>(sourceFiles);
         inputFiles.addAll(targetFiles);
 
-        String id = generateRequestId(inputFiles, projectName, additionalConfigsJson);
-        Optional<ArDoCoApiResult> result = service.runPipeline(sourceFiles, sourceArtifactType, targetFiles, targetArtifactType, uploadDir, id,
-                additionalConfigsJson, environment);
+        String id = generateRequestId(inputFiles, request.projectName(), preset, request.configuration());
+        Optional<ArDoCoApiResult> result = service.runPipeline(sourceFiles, request.sourceArtifactType(), targetFiles, request.targetArtifactType(), uploadDir,
+                id, preset, request.configuration(), environment);
         return new PipelineStart(id, result);
     }
 
@@ -175,8 +174,9 @@ public class LissaController {
         return files;
     }
 
-    private String generateRequestId(List<File> files, String projectName, @Nullable String additionalConfigsJson) {
+    private String generateRequestId(List<File> files, String projectName, LissaConfigurationPreset preset, @Nullable String additionalConfigsJson) {
         String hash = HashGenerator.getMD5HashFromFiles(files);
+        hash += HashGenerator.getMD5HashFromString(preset.name());
         if (additionalConfigsJson != null) {
             hash += HashGenerator.getMD5HashFromString(additionalConfigsJson);
         }
