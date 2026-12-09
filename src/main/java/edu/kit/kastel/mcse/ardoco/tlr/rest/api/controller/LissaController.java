@@ -23,11 +23,13 @@ import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import edu.kit.kastel.mcse.ardoco.llm.util.EnvironmentProvider;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.api_response.ArDoCoApiResult;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.api_response.ArdocoResultResponse;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.api_response.TraceLinkType;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.converter.FileConverter;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.exception.FileConversionException;
+import edu.kit.kastel.mcse.ardoco.tlr.rest.api.lissa.LissaEnvironmentResolver;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.messages.ResultMessages;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.service.LissaService;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.service.ResultService;
@@ -55,12 +57,14 @@ public class LissaController {
     private static final Logger logger = LoggerFactory.getLogger(LissaController.class);
 
     private final LissaService service;
+    private final LissaEnvironmentResolver environmentResolver;
 
     @Autowired
     private ResultService resultService;
 
-    public LissaController(LissaService service) {
+    public LissaController(LissaService service, LissaEnvironmentResolver environmentResolver) {
         this.service = service;
+        this.environmentResolver = environmentResolver;
     }
 
     @Operation(summary = "Starts the LiSSA processing pipeline", description = "Starts the LiSSA trace link recovery pipeline for the given source and target artifacts. Multiple files may be uploaded per side; each side's artifact type must be specified explicitly.")
@@ -135,6 +139,8 @@ public class LissaController {
      */
     private PipelineStart startPipeline(String projectName, MultipartFile[] inputSourceArtifacts, ArtifactType sourceArtifactType,
             MultipartFile[] inputTargetArtifacts, ArtifactType targetArtifactType, @Nullable String additionalConfigsJson, @Nullable String apiKeys) {
+        EnvironmentProvider environment = environmentResolver.resolve(apiKeys);
+
         Path uploadDir;
         try {
             uploadDir = Files.createTempDirectory("lissa-upload-");
@@ -156,7 +162,7 @@ public class LissaController {
 
         String id = generateRequestId(inputFiles, projectName, additionalConfigsJson);
         Optional<ArDoCoApiResult> result = service.runPipeline(sourceFiles, sourceArtifactType, targetFiles, targetArtifactType, uploadDir, id,
-                additionalConfigsJson, apiKeys);
+                additionalConfigsJson, environment);
         return new PipelineStart(id, result);
     }
 
@@ -176,4 +182,5 @@ public class LissaController {
         }
         return TraceLinkType.LISSA.getKeyPrefix() + "-" + projectName + hash;
     }
+
 }

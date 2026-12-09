@@ -7,7 +7,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -19,12 +18,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import edu.kit.kastel.mcse.ardoco.llm.util.EnvironmentProvider;
-import edu.kit.kastel.mcse.ardoco.llm.util.MapEnvironment;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.api_response.ArDoCoApiResult;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.api_response.LissaTraceLink;
 import edu.kit.kastel.mcse.ardoco.tlr.rest.api.api_response.TraceLinkType;
@@ -62,14 +58,14 @@ public class LissaService extends AbstractService {
     /**
      * Starts a LiSSA run unless its result is already known or being computed.
      *
-     * @param uploadDir directory containing the uploaded source and target files. This service takes ownership and
-     *                  deletes it once it is no longer needed, whether or not a run is started.
+     * @param uploadDir   directory containing the uploaded source and target files. This service takes ownership and
+     *                    deletes it once it is no longer needed, whether or not a run is started.
+     * @param environment the environment to run LiSSA with
      */
     public Optional<ArDoCoApiResult> runPipeline(List<File> sourceFiles, ArtifactType sourceType, List<File> targetFiles, ArtifactType targetType,
-            Path uploadDir, String id, @Nullable String additionalConfigsJson, @Nullable String apiKeysJson) {
+            Path uploadDir, String id, @Nullable String additionalConfigsJson, EnvironmentProvider environment) {
         boolean started = false;
         try {
-            EnvironmentProvider environment = parseEnvironment(apiKeysJson);
             if (!resultIsInDatabase(id) && !resultIsOnItsWay(id)) {
                 logger.info("Start new TLR of type {} for {}", TraceLinkType.LISSA, id);
                 CompletableFuture<ArDoCoApiResult> future = CompletableFuture.supplyAsync(() -> runPipelineAsync(sourceFiles, sourceType, targetFiles,
@@ -95,10 +91,6 @@ public class LissaService extends AbstractService {
             workingDir = Files.createTempDirectory("lissa-" + id);
             EvaluationConfiguration config = configFactory.build(sourceFiles, sourceType, targetFiles, targetType, workingDir, additionalConfigsJson);
             logger.info("Using the following config: {}", config);
-
-            //TODO Remove log
-            logger.info("Using the following env: {}", environment);
-            logger.info(environment.getenv("CACHE_HIERARCHY"));
 
             Set<TraceLink> traceLinks;
             EXECUTION_LOCK.lock();
@@ -151,27 +143,6 @@ public class LissaService extends AbstractService {
             walk.sorted(Comparator.reverseOrder()).map(Path::toFile).forEach(File::delete);
         } catch (Exception e) {
             logger.warn("Failed to clean up LiSSA directory {}: {}", dir, e.getMessage());
-        }
-    }
-
-    /**
-     * Parses a JSON object mapping environment variable names to string values, e.g. {@code {"OPENAI_API_KEY": "sk-..."}}.
-     *
-     * @param input The JSON object, or null/blank for no variables.
-     * @return A map environment of the key-value pairs.
-     * @throws IllegalArgumentException if the input is not a JSON object with string values.
-     */
-    private EnvironmentProvider parseEnvironment(@Nullable String input) {
-        if (input == null || input.isBlank()) {
-            return new MapEnvironment(Map.of());
-        }
-        try {
-            Map<String, String> values = mapper.readValue(input, new TypeReference<Map<String, String>>() {
-            });
-            return new MapEnvironment(values == null ? Map.of() : values);
-        } catch (JsonProcessingException e) {
-            throw new IllegalArgumentException("apiKeys must be a JSON object mapping variable names to string values, e.g. {\"OPENAI_API_KEY\": \"sk-...\"}",
-                    e);
         }
     }
 }
