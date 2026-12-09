@@ -115,13 +115,13 @@ public class LissaEvaluationConfigFactory {
         }
 
         EvaluationConfiguration result = base;
-        result = result.withSourcePreprocessor(additionalConfig.sourcePreprocessor())
-                .withTargetPreprocessor(additionalConfig.targetPreprocessor())
-                .withEmbeddingCreator(additionalConfig.embeddingCreator())
-                .withSourceStore(additionalConfig.sourceStore())
-                .withTargetStore(additionalConfig.targetStore())
-                .withResultAggregator(additionalConfig.resultAggregator())
-                .withTraceLinkIdPostprocessor(additionalConfig.traceLinkIdPostprocessor());
+        result = result.withSourcePreprocessor(orDefault(additionalConfig.sourcePreprocessor(), base.sourcePreprocessor()))
+                .withTargetPreprocessor(orDefault(additionalConfig.targetPreprocessor(), base.targetPreprocessor()))
+                .withEmbeddingCreator(orDefault(additionalConfig.embeddingCreator(), base.embeddingCreator()))
+                .withSourceStore(orDefault(additionalConfig.sourceStore(), base.sourceStore()))
+                .withTargetStore(orDefault(additionalConfig.targetStore(), base.targetStore()))
+                .withResultAggregator(orDefault(additionalConfig.resultAggregator(), base.resultAggregator()))
+                .withTraceLinkIdPostprocessor(orDefault(additionalConfig.traceLinkIdPostprocessor(), base.traceLinkIdPostprocessor()));
 
         if (additionalConfig.classifiers() != null) {
             result = result.withClassifiers(additionalConfig.classifiers()).withClassifier(null);
@@ -130,6 +130,10 @@ public class LissaEvaluationConfigFactory {
         }
 
         return result;
+    }
+
+    private static <T> @Nullable T orDefault(@Nullable T override, @Nullable T defaultValue) {
+        return override != null ? override : defaultValue;
     }
 
     private Path copyIntoDirectory(List<File> files, Path targetDir) {

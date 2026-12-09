@@ -6,6 +6,7 @@ import static edu.kit.kastel.mcse.ardoco.tlr.rest.api.controller.LissaController
 import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -30,47 +31,25 @@ public class LiSSAControllerTest extends AbstractTLRControllerTest {
     private static final String[] LOW_LEVEL_REQUIREMENTS = { "dronology/requirements/low/DD-11.txt", "dronology/requirements/low/DD-18.txt",
             "dronology/requirements/low/DD-19.txt" };
 
-    private static final String CONFIG = """
-
+    /** Overrides a single module; all others must keep their defaults. */
+    private static final String MINIMAL_CONFIG = """
             {
-              "source_preprocessor" : {
-                "name" : "artifact",
-                "args" : {}
-              },
-              "target_preprocessor" : {
-                "name" : "artifact",
-                "args" : {}
-              },
-              "embedding_creator" : {
-                "name" : "mock",
-                "args" : {
-                }
-              },
-              "source_store" : {
-                "name" : "custom",
-                "args" : { }
-              },
-              "target_store" : {
-                "name" : "cosine_similarity",
-                "args" : {
-                  "max_results" : "4"
-                }
-              },
-              "classifier" : {
-                "name" : "mock",
-                "args" : {
-                }
-              },
-              "result_aggregator" : {
-                "name" : "any_connection",
-                "args" : {}
-              },
-              "tracelinkid_postprocessor" : {
-                "name" : "identity",
-                "args" : {}
-              }
+              "target_store": { "name": "cosine_similarity", "args": { "max_results": "4" } }
             }
+            """;
 
+    /**
+     * {@link #MINIMAL_CONFIG} plus the fields the server derives from the request. They point to nonexistent paths, so
+     * the run only succeeds if they are ignored.
+     */
+    private static final String CONFIG_WITH_REQUEST_DERIVED_FIELDS = """
+            {
+              "cache_dir": "./does-not-exist/cache",
+              "gold_standard_configuration": { "path": "./does-not-exist/answer.csv", "hasHeader": "true" },
+              "source_artifact_provider": { "name": "text", "args": { "artifact_type": "requirement", "path": "./does-not-exist/high" } },
+              "target_artifact_provider": { "name": "text", "args": { "artifact_type": "requirement", "path": "./does-not-exist/low" } },
+              "target_store": { "name": "cosine_similarity", "args": { "max_results": "4" } }
+            }
             """;
 
     public LiSSAControllerTest() {
@@ -80,29 +59,25 @@ public class LiSSAControllerTest extends AbstractTLRControllerTest {
     @Test
     @Timeout(value = 3, unit = TimeUnit.MINUTES)
     void testRunPipelineAndGetResult_dronology() throws IOException {
-        HttpEntity<MultiValueMap<String, Object>> requestEntity = setUpRequestParamToStartPipeline("dronology");
-        runPipeline_start_and_getResult(requestEntity);
+        runPipeline_start_and_getResult(buildRequest("dronology", null));
     }
 
     @Test
     @Timeout(value = 3, unit = TimeUnit.MINUTES)
     void testRunPipelineAndWaitForResult_dronology() throws IOException {
-        HttpEntity<MultiValueMap<String, Object>> requestEntity = setUpRequestParamToStartPipeline("dronology2");
-        test_runPipelineAndWaitForResult_helper(requestEntity);
+        test_runPipelineAndWaitForResult_helper(buildRequest("dronology2", null));
     }
 
     @Test
     @Timeout(value = 3, unit = TimeUnit.MINUTES)
-    void testRunPipelineAndWaitForResultWithEnv_dronology() throws IOException {
-        HttpEntity<MultiValueMap<String, Object>> requestEntity = setUpRequestParamToStartPipelineWithEnv("dronology2");
-        test_runPipelineAndWaitForResult_helper(requestEntity);
+    void testRunPipelineAndWaitForResult_withMinimalConfig() throws IOException {
+        test_runPipelineAndWaitForResult_helper(buildRequest("minimal-config", MINIMAL_CONFIG));
     }
 
     @Test
     @Timeout(value = 3, unit = TimeUnit.MINUTES)
-    void testRunPipelineAndWaitForResult_with_config() throws IOException {
-        HttpEntity<MultiValueMap<String, Object>> requestEntity = setUpRequestParamToStartPipelineWithConfig("config");
-        test_runPipelineAndWaitForResult_helper(requestEntity);
+    void testRunPipelineAndWaitForResult_ignoresRequestDerivedConfigFields() throws IOException {
+        test_runPipelineAndWaitForResult_helper(buildRequest("request-derived-config", CONFIG_WITH_REQUEST_DERIVED_FIELDS));
     }
 
     @Override
@@ -113,132 +88,28 @@ public class LiSSAControllerTest extends AbstractTLRControllerTest {
         parameters.add(SOURCE_ARTIFACT_TYPE_PARAMETER, ArtifactType.REQUIREMENT.toString());
         parameters.add(TARGET_ARTIFACTS_PARAMETER, new ClassPathResource("emptyFile.txt"));
         parameters.add(TARGET_ARTIFACT_TYPE_PARAMETER, ArtifactType.REQUIREMENT.toString());
-        parameters.add(API_KEYS_PARAMETER, "");
-
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.MULTIPART_FORM_DATA);
-        return new HttpEntity<>(parameters, headers);
+        return multipart(parameters);
     }
 
-    private HttpEntity<MultiValueMap<String, Object>> setUpRequestParamToStartPipeline(String projectName) {
+    /** Dronology high-level to low-level requirements, optionally with an additional configuration. */
+    private static HttpEntity<MultiValueMap<String, Object>> buildRequest(String projectName, @Nullable String configuration) {
         LinkedMultiValueMap<String, Object> parameters = new LinkedMultiValueMap<>();
         parameters.add(PROJECT_NAME_PARAMETER, projectName);
-
         for (String path : HIGH_LEVEL_REQUIREMENTS) {
             parameters.add(SOURCE_ARTIFACTS_PARAMETER, new ClassPathResource(path));
         }
         parameters.add(SOURCE_ARTIFACT_TYPE_PARAMETER, ArtifactType.REQUIREMENT.toString());
-
         for (String path : LOW_LEVEL_REQUIREMENTS) {
             parameters.add(TARGET_ARTIFACTS_PARAMETER, new ClassPathResource(path));
         }
         parameters.add(TARGET_ARTIFACT_TYPE_PARAMETER, ArtifactType.REQUIREMENT.toString());
-        parameters.add(API_KEYS_PARAMETER, "");
-
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.MULTIPART_FORM_DATA);
-        return new HttpEntity<>(parameters, headers);
+        if (configuration != null) {
+            parameters.add(ADDITIONAL_CONFIGURATION_PARAMETER, configuration);
+        }
+        return multipart(parameters);
     }
 
-    private HttpEntity<MultiValueMap<String, Object>> setUpRequestParamToStartPipelineWithEnv(String projectName) {
-        LinkedMultiValueMap<String, Object> parameters = new LinkedMultiValueMap<>();
-        parameters.add(PROJECT_NAME_PARAMETER, projectName);
-
-        for (String path : HIGH_LEVEL_REQUIREMENTS) {
-            parameters.add(SOURCE_ARTIFACTS_PARAMETER, new ClassPathResource(path));
-        }
-        parameters.add(SOURCE_ARTIFACT_TYPE_PARAMETER, ArtifactType.REQUIREMENT.toString());
-
-        for (String path : LOW_LEVEL_REQUIREMENTS) {
-            parameters.add(TARGET_ARTIFACTS_PARAMETER, new ClassPathResource(path));
-        }
-        parameters.add(TARGET_ARTIFACT_TYPE_PARAMETER, ArtifactType.REQUIREMENT.toString());
-        parameters.add(API_KEYS_PARAMETER, """
-                """);
-        parameters.add(ADDITIONAL_CONFIGURATION_PARAMETER, """
-                {
-                  "cache_dir": "./cache/dronology",
-                  "gold_standard_configuration": {
-                    "path": "./datasets/req2req/dronology/answer.csv",
-                    "hasHeader": "true"
-                  },
-                  "source_artifact_provider": {
-                    "name": "text",
-                    "args": {
-                      "artifact_type": "requirement",
-                      "path": "./datasets/req2req/dronology/high"
-                    }
-                  },
-                  "target_artifact_provider": {
-                    "name": "text",
-                    "args": {
-                      "artifact_type": "requirement",
-                      "path": "./datasets/req2req/dronology/low"
-                    }
-                  },
-                  "source_preprocessor": {
-                    "name": "artifact",
-                    "args": {}
-                  },
-                  "target_preprocessor": {
-                    "name": "artifact",
-                    "args": {}
-                  },
-                  "embedding_creator": {
-                    "name": "openai",
-                    "args": {
-                      "model": "text-embedding-3-large"
-                    }
-                  },
-                  "source_store": {
-                    "name": "custom",
-                    "args": {}
-                  },
-                  "target_store": {
-                    "name": "cosine_similarity",
-                    "args": {
-                      "max_results": 4
-                    }
-                  },
-                  "result_aggregator": {
-                    "name": "any_connection",
-                    "args": {}
-                  },
-                  "tracelinkid_postprocessor": {
-                    "name": "identity",
-                    "args": {}
-                  },
-                  "classifier": {
-                    "name": "simple_openai",
-                    "args": {
-                      "model": "gpt-4o-mini-2024-07-18"
-                    }
-                  }
-                }
-                """);
-
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.MULTIPART_FORM_DATA);
-        return new HttpEntity<>(parameters, headers);
-    }
-
-    private HttpEntity<MultiValueMap<String, Object>> setUpRequestParamToStartPipelineWithConfig(String projectName) throws IOException {
-        LinkedMultiValueMap<String, Object> parameters = new LinkedMultiValueMap<>();
-        parameters.add(PROJECT_NAME_PARAMETER, projectName);
-
-        for (String path : HIGH_LEVEL_REQUIREMENTS) {
-            parameters.add(SOURCE_ARTIFACTS_PARAMETER, new ClassPathResource(path));
-        }
-        parameters.add(SOURCE_ARTIFACT_TYPE_PARAMETER, ArtifactType.REQUIREMENT.toString());
-
-        for (String path : LOW_LEVEL_REQUIREMENTS) {
-            parameters.add(TARGET_ARTIFACTS_PARAMETER, new ClassPathResource(path));
-        }
-        parameters.add(TARGET_ARTIFACT_TYPE_PARAMETER, ArtifactType.REQUIREMENT.toString());
-
-        parameters.add(ADDITIONAL_CONFIGURATION_PARAMETER, CONFIG);
-        parameters.add(API_KEYS_PARAMETER, "");
-
+    private static HttpEntity<MultiValueMap<String, Object>> multipart(MultiValueMap<String, Object> parameters) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.MULTIPART_FORM_DATA);
         return new HttpEntity<>(parameters, headers);
