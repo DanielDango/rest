@@ -169,7 +169,7 @@ public class LissaController {
         logger.debug("Converting {} multipart files to files...", multipartFiles.length);
         List<File> files = new ArrayList<>();
         for (MultipartFile multipartFile : multipartFiles) {
-            files.add(FileConverter.convertMultipartFileToFile(multipartFile));
+            files.add(FileConverter.convertMultipartFileToFile(multipartFile, directory));
         }
         return files;
     }
